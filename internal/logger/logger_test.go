@@ -2,6 +2,7 @@ package logger
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -39,8 +40,8 @@ func TestLoggerWithPrefix(t *testing.T) {
 
 func TestLoggerWithOut(t *testing.T) {
 	var buf bytes.Buffer
-	logger := New(&buf, LevelInfo)
-	_ = logger.WithOut(&buf)
+	var original bytes.Buffer
+	logger := New(&original, LevelInfo).WithOut(&buf)
 
 	logger.Info("test message")
 
@@ -55,7 +56,7 @@ func TestLoggerTimestamp(t *testing.T) {
 
 	logger.Info("test message")
 
-	if !strings.Contains(buf.String("15:04:05") {
+	if !regexp.MustCompile(`^\[TEST\] \[\d{2}:\d{2}:\d{2}\] test message\n$`).MatchString(buf.String()) {
 		t.Error("should contain timestamp")
 	}
 }

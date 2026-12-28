@@ -18,17 +18,17 @@ const (
 )
 
 type Logger struct {
-	mu      sync.Mutex
-	out     io.Writer
-	level   Level
-	prefix  string
+	mu        sync.Mutex
+	out       io.Writer
+	level     Level
+	prefix    string
 	timestamp bool
 }
 
 func New(out io.Writer, level Level) *Logger {
 	return &Logger{
-		out:   out,
-		level: level,
+		out:       out,
+		level:     level,
 		timestamp: true,
 	}
 }
@@ -53,17 +53,12 @@ func (l *Logger) log(level Level, format string, args ...any) {
 	}
 
 	msg := fmt.Sprintf(format, args...)
-	
-	var prefix string
-	if l.prefix != "" {
-		prefix = l.prefix + " "
-	}
-	
+
 	line := timestamp + msg
 	if l.prefix != "" {
 		line = "[" + l.prefix + "] " + line
 	}
-	
+
 	fmt.Fprintln(l.out, line)
 }
 
@@ -95,16 +90,12 @@ func Stdout(level Level) *Logger {
 func (l *Logger) WithPrefix(prefix string) *Logger {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	clone := *l
-	clone.prefix = prefix
-	return &clone
+	return &Logger{out: l.out, level: l.level, prefix: prefix, timestamp: l.timestamp}
 }
 
 // WithOut cambia l'output del logger
 func (l *Logger) WithOut(out io.Writer) *Logger {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	clone := *l
-	clone.out = out
-	return &clone
+	return &Logger{out: out, level: l.level, prefix: l.prefix, timestamp: l.timestamp}
 }

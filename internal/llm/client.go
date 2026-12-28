@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"localharness/internal/config"
@@ -26,10 +25,13 @@ type Client struct {
 	OnStreamEnd func()
 	OnRetry     func()
 	logger      *logger.Logger
-	mu          sync.Mutex
 }
 
-func NewClient(model string, log *logger.Logger) *Client {
+func NewClient(model string) *Client {
+	return NewClientWithLogger(model, logger.Stderr(logger.LevelWarn))
+}
+
+func NewClientWithLogger(model string, log *logger.Logger) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	return &Client{
