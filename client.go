@@ -2,86 +2,101 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
 type Client struct {
-	Endpoint string
-	Model    string
+	Endpoint    string
+	Model       string
+	HTTP        *http.Client
+	Thinking    bool
+	Meter       Stats
+	Window      int
+	OnText      func(string)
+	OnStreamEnd func()
 }
 
-var httpClient = &http.Client{
-	Timeout: 2 * time.Minute,
+func NewClient(model string) *Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &Client{
+		Endpoint: "http://127.0.0.1:12434/engines/llama.cpp/v1/chat/completions",
+		Model:    model,
+		HTTP: &http.Client{Transport: transport, Timeout: 5 * time.Minute,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	}
 }
-
-func (c *Client) sendMessage(messages []Message) (ChatResponse, error) {
-	request := ChatRequest{
-		Model:    c.Model,
-		Messages: messages,
-		Stream:   false,
-		ChatTemplateKwargs: ChatTemplateKwargs{
-			EnableThinking: false,
-		},
-	}
-
-	data, err := json.Marshal(request)
+func (c *Client) Complete(ctx context.Context, history []Message, tools []ToolSpec) (Message, string, error) {
+	history, limit, err := fitRequest(history, tools, c.Window)
 	if err != nil {
-		return ChatResponse{}, fmt.Errorf("errore di serializzazione: %w", err)
+		return Message{}, "", err
 	}
-
-	start := time.Now()
-
-	response, err := httpClient.Post(
-		c.Endpoint,
-		"application/json",
-		bytes.NewReader(data),
-	)
+	var options map[string]bool
+	if c.OnText != nil {
+		options = map[string]bool{"include_usage": true}
+	}
+	choice := ""
+	if len(tools) > 0 {
+		choice = "auto"
+	}
+	payload := struct {
+		Options    map[string]bool `json:"stream_options,omitempty"`
+		Model      string          `json:"model"`
+		Messages   []Message       `json:"messages"`
+		Tools      []ToolSpec      `json:"tools,omitempty"`
+		ToolChoice string          `json:"tool_choice,omitempty"`
+		Stream     bool            `json:"stream"`
+		MaxTokens  int             `json:"max_tokens"`
+		Template   map[string]bool `json:"chat_template_kwargs"`
+	}{options, c.Model, history, tools, choice, c.OnText != nil, limit, map[string]bool{"enable_thinking": c.Thinking}}
+	body, err := json.Marshal(payload)
 	if err != nil {
-		return ChatResponse{}, fmt.Errorf("richiesta HTTP fallita: %w", err)
+		return Message{}, "", err
 	}
-	defer response.Body.Close()
-
-	body, err := io.ReadAll(response.Body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint, bytes.NewReader(body))
 	if err != nil {
-		return ChatResponse{}, fmt.Errorf("errore di lettura: %w", err)
+		return Message{}, "", err
 	}
-
-	if response.StatusCode != http.StatusOK {
-		return ChatResponse{}, fmt.Errorf(
-			"errore HTTP %d: %s",
-			response.StatusCode,
-			body,
-		)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return Message{}, "", fmt.Errorf("richiesta al runner locale: %w", err)
 	}
-
-	var chatResponse ChatResponse
-
-	if err := json.Unmarshal(body, &chatResponse); err != nil {
-		return ChatResponse{}, fmt.Errorf(
-			"errore di deserializzazione: %w\nRisposta ricevuta: %s",
-			err,
-			body,
-		)
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusOK && strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+		if c.OnStreamEnd != nil {
+			defer c.OnStreamEnd()
+		}
+		return c.readStream(res.Body)
 	}
-
-	if len(chatResponse.Choices) == 0 {
-		return ChatResponse{}, errors.New("il modello non ha restituito risposte")
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	if err != nil {
+		return Message{}, "", err
 	}
-
-	elapsed := time.Since(start).Seconds()
-	usage := chatResponse.Usage
-
-	fmt.Printf(
-		"\n[%.2fs | Input: %d | Output: %d | %.2f t/s]\n",
-		elapsed,
-		usage.PromptTokens,
-		usage.CompletionTokens,
-		float64(usage.CompletionTokens)/elapsed,
-	)
-	return chatResponse, nil
+	if res.StatusCode != http.StatusOK {
+		return Message{}, "", fmt.Errorf("HTTP %d: %.2000s", res.StatusCode, raw)
+	}
+	var out struct {
+		Usage   usage `json:"usage"`
+		Choices []struct {
+			Message      Message `json:"message"`
+			FinishReason string  `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return Message{}, "", err
+	}
+	if len(out.Choices) == 0 {
+		return Message{}, "", fmt.Errorf("risposta senza choices")
+	}
+	c.record(out.Usage)
+	m := out.Choices[0].Message
+	m.Role = "assistant"
+	return m, out.Choices[0].FinishReason, nil
 }
