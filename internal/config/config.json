@@ -2,7 +2,7 @@
   "model": "ai/qwen3.5:9B-UD-Q4_K_XL",
   "workspace": ".",
   "stream": true,
-  "write": false,
+  "write": true,
   "context_turns": 0,
   "context_tokens": -1,
   "max_steps": 32,

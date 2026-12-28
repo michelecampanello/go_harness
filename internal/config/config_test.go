@@ -12,9 +12,12 @@ func TestNormalize(t *testing.T) {
 		model        string
 		window, want int
 	}{
-		{defaults.Model, -1, 4096}, {"docker.io/" + defaults.Model, -1, 4096}, {"custom", -1, 4096}, {"custom", 0, 0}, {"custom", 1024, 1024},
+		{"qwen", -1, 8192}, {"docker.io/qwen", -1, 8192}, {"custom", -1, 4096}, {"custom", 0, 0}, {"custom", 1024, 1024},
 	} {
 		cfg := defaults
+		cfg.Runner.QwenModel = "qwen"
+		cfg.Runner.QwenContext = 8192
+		cfg.Runner.FallbackContext = 4096
 		cfg.Model = tc.model
 		cfg.ContextTokens = tc.window
 		if err := cfg.Normalize(); err != nil || cfg.ContextTokens != tc.want {

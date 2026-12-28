@@ -45,10 +45,9 @@ Con `context_tokens` a -1, il modello identificato da `runner.qwen_model` usa `r
 
 ## Modifiche dirette
 
-La chat parte in sola lettura. Usa `/write on` per abilitare la scrittura nel workspace oppure avvia `go run ./cmd/harness -write -workspace .`. Il comando `/write` mostra la modalità e `/write off` ripristina la sola lettura. La scelta vale per l’intera esecuzione, anche cambiando chat.
+La chat parte con la scrittura diretta attiva nella cartella scelta con `-workspace` (di default quella corrente). Per avviare in sola lettura usa `go run ./cmd/harness -write=false`. Durante la chat, `/write` mostra la modalità, `/write off` disattiva la scrittura e `/write on` la riattiva. La scelta vale per l’intera esecuzione, anche cambiando chat.
 
 ```text
-/write on
 Crea docs/note.md con il titolo "Note del progetto".
 In docs/note.md sostituisci "Note del progetto" con "Note di sviluppo".
 /write off
@@ -60,7 +59,7 @@ Lo strumento `write_file` crea nuovi file e le directory mancanti. `edit_file` s
 
 ## Contesto e interruzioni
 
-La chat e /improve partono da 4096 token anche per Qwen. Se il runner segnala un limite inferiore, il client con budget attivo lo adotta per le richieste successive e riprova una sola volta se può ridurre il prompt. Se il runner segnala un contesto esaurito senza specificare il limite, anche durante lo streaming, il client con budget attivo riprova una sola volta con meno spazio per la risposta e, quando possibile, meno cronologia. La cronologia salvata resta integra.
+La chat e /improve usano il budget indicato nella configurazione per il modello selezionato. Se il runner segnala un limite inferiore, il client con budget attivo lo adotta per le richieste successive e riprova una sola volta se può ridurre il prompt. Se il runner segnala un contesto esaurito senza specificare il limite, anche durante lo streaming, il client con budget attivo riprova una sola volta con meno spazio per la risposta e, quando possibile, meno cronologia. La cronologia salvata resta integra.
 
 Per usare 32768 token, configura prima il runner e poi avvia il client con lo stesso limite.
 

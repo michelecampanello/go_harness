@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"localharness/internal/config"
+	"localharness/internal/logger"
 )
 
 type Client struct {
@@ -23,9 +25,11 @@ type Client struct {
 	OnText      func(string)
 	OnStreamEnd func()
 	OnRetry     func()
+	logger      *logger.Logger
+	mu          sync.Mutex
 }
 
-func NewClient(model string) *Client {
+func NewClient(model string, log *logger.Logger) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	return &Client{
@@ -33,6 +37,7 @@ func NewClient(model string) *Client {
 		Model:    model,
 		HTTP: &http.Client{Transport: transport, Timeout: time.Duration(config.RunnerSettings().TimeoutSeconds) * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		logger: log.WithPrefix("llm"),
 	}
 }
 

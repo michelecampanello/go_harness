@@ -16,11 +16,11 @@ func main() {
 		return
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "Errore di configurazione:", err)
 		os.Exit(2)
 	}
 	if err := app.Run(cfg); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "Errore dell'applicazione:", err)
 		os.Exit(1)
 	}
 }

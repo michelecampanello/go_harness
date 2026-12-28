@@ -43,7 +43,11 @@ func (a *App) loop() error {
 		}
 		fmt.Printf("\n  %s ", ui.Label("36", prompt))
 		if !a.input.Scan() {
-			return a.input.Err()
+			err := a.input.Err()
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Errore nell'input:", err)
+			}
+			return err
 		}
 		line := strings.TrimSpace(a.input.Text())
 		if line == "" {
@@ -65,7 +69,7 @@ func (a *App) loop() error {
 			}
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, ui.Label("31", "Errore"), err)
+			fmt.Fprintln(os.Stderr, ui.Label("31", "Errore"), ":", err)
 		}
 	}
 }
