@@ -15,6 +15,13 @@ import (
 )
 
 func StartStream(client *llm.Client, printed *bool) func() {
+	client.OnRetry = func() {
+		if *printed {
+			fmt.Println()
+			*printed = false
+		}
+		fmt.Fprintln(os.Stderr, "  Contesto esaurito · riprovo con un budget ridotto")
+	}
 	client.OnText = func(text string) {
 		if !*printed {
 			fmt.Println("\n  " + Label("32", "✦ Assistente"))
@@ -29,7 +36,7 @@ func StartStream(client *llm.Client, printed *bool) func() {
 			client.OnStreamEnd = preview.finish
 		}
 	}
-	return func() { client.OnText = nil; client.OnStreamEnd = nil }
+	return func() { client.OnText = nil; client.OnStreamEnd = nil; client.OnRetry = nil }
 }
 
 // Keep the preview within the visible screen so even long replies can be

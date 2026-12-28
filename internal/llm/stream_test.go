@@ -1,6 +1,8 @@
 package llm
 
 import (
+	"fmt"
+	"localharness/internal/config"
 	"strings"
 	"testing"
 )
@@ -54,5 +56,33 @@ func TestExpandedContext(t *testing.T) {
 	got, _, err = fitPrompt(messages, nil, 4096)
 	if err != nil || len(got) != 4 || got[1].Content != "prima" || got[2].Content != "risposta" || got[3].Content != "ora" || messages[2].ToolCalls[0].ID != "a" {
 		t.Fatal(len(got), err)
+	}
+}
+
+func TestStreamToolIndices(t *testing.T) {
+	var input strings.Builder
+	add := func(index int, fragment string) {
+		fmt.Fprintf(&input, `data: {"choices":[{"delta":{"tool_calls":[{"index":%d,"function":{"arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n", index, fragment)
+	}
+	add(1000000000, "{")
+	add(8, "[]")
+	add(1000000000, "}")
+	input.WriteString("data: [DONE]\n")
+	c := NewClient("test")
+	m, _, err := c.readStream(strings.NewReader(input.String()))
+	if err != nil || len(m.ToolCalls) != 2 || m.ToolCalls[0].Function.Arguments != "[]" || m.ToolCalls[1].Function.Arguments != "{}" {
+		t.Fatal(m, err)
+	}
+	input.Reset()
+	for i := 0; i <= config.ToolSettings().CallsPerStep; i++ {
+		add(i, "{}")
+	}
+	if m, _, err := c.readStream(strings.NewReader(input.String())); err != ErrToolLimit || len(m.ToolCalls) != 0 {
+		t.Fatal(m, err)
+	}
+	input.Reset()
+	add(-1, "{}")
+	if _, _, err := c.readStream(strings.NewReader(input.String())); err == nil || err == ErrToolLimit {
+		t.Fatal(err)
 	}
 }

@@ -3,12 +3,17 @@ package llm
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 
 	"localharness/internal/config"
 )
+
+var ErrToolLimit = errors.New("troppe chiamate agli strumenti in un singolo passo")
 
 type usage struct {
 	Input  int `json:"prompt_tokens"`
@@ -35,7 +40,7 @@ func (c *Client) readStream(r io.Reader) (Message, string, error) {
 	scanner := bufio.NewScanner(io.LimitReader(r, int64(config.RunnerSettings().ResponseBytes)))
 	scanner.Buffer(make([]byte, min(4096, config.RunnerSettings().ResponseBytes)), config.RunnerSettings().ResponseBytes)
 	var content, reasoning strings.Builder
-	var calls []ToolCall
+	byIndex := make(map[int]*ToolCall)
 	var finish string
 	var tokens usage
 	for scanner.Scan() {
@@ -49,6 +54,10 @@ func (c *Client) readStream(r io.Reader) (Message, string, error) {
 				break
 			}
 			c.record(tokens)
+			var calls []ToolCall
+			for _, index := range slices.Sorted(maps.Keys(byIndex)) {
+				calls = append(calls, *byIndex[index])
+			}
 			return Message{Role: "assistant", Content: content.String(), Reasoning: reasoning.String(), ToolCalls: calls}, finish, nil
 		}
 		var event chunk
@@ -56,6 +65,9 @@ func (c *Client) readStream(r io.Reader) (Message, string, error) {
 			return Message{}, "", fmt.Errorf("evento SSE non valido: %w", err)
 		}
 		if event.Error != nil && string(event.Error) != "null" {
+			if overflow := parseOverflow(event.Error); overflow != nil {
+				return Message{}, "", overflow
+			}
 			return Message{}, "", fmt.Errorf("runner: %.1000s", event.Error)
 		}
 		if event.Usage != nil {
@@ -77,13 +89,18 @@ func (c *Client) readStream(r io.Reader) (Message, string, error) {
 			}
 		}
 		for _, part := range d.Calls {
-			if part.Index < 0 || part.Index >= 8 {
-				return Message{}, "", fmt.Errorf("indice tool non valido")
+			if part.Index < 0 {
+				return Message{}, "", fmt.Errorf("indice tool negativo: %d", part.Index)
 			}
-			for len(calls) <= part.Index {
-				calls = append(calls, ToolCall{Type: "function"})
+			// Index identifies fragments; it is not the number of calls.
+			call := byIndex[part.Index]
+			if call == nil {
+				if len(byIndex) >= config.ToolSettings().CallsPerStep {
+					return Message{}, "", ErrToolLimit
+				}
+				call = &ToolCall{Type: "function"}
+				byIndex[part.Index] = call
 			}
-			call := &calls[part.Index]
 			call.ID += part.ID
 			call.Function.Name += part.Function.Name
 			call.Function.Arguments += part.Function.Arguments

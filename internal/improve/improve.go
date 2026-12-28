@@ -34,7 +34,7 @@ func (p *proposal) plan(ctx context.Context, client agent.Completer, goal string
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		m, finish, err := client.Complete(ctx, progress.Request(history), specs)
+		m, finish, err := agent.CompleteStep(ctx, client, progress.Request(history), specs)
 		if err != nil {
 			return err
 		}
@@ -62,9 +62,6 @@ func (p *proposal) plan(ctx context.Context, client agent.Completer, goal string
 			progress = agent.Progress{}
 			history = []llm.Message{history[0], {Role: "user", Content: goal + "\nCorreggi questi errori nella copia già modificata:\n" + fmt.Sprintf("%.*s", config.ImproveSettings().ErrorChars, out)}}
 			continue
-		}
-		if len(m.ToolCalls) > config.ToolSettings().CallsPerStep {
-			return fmt.Errorf("troppe chiamate")
 		}
 		history = append(history, m)
 		before := maps.Clone(p.changes)

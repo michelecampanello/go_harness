@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"localharness/internal/config"
 	"localharness/internal/llm"
 	"localharness/internal/workspace"
 )
@@ -164,5 +165,23 @@ func TestAlternatingCalls(t *testing.T) {
 	p.Observe([]llm.ToolCall{{Function: llm.FunctionCall{Name: "0"}}}, []llm.Message{{Content: "diverso"}})
 	if p.repeats != 1 {
 		t.Fatal(p.repeats)
+	}
+}
+
+func TestRetryOversizedBatch(t *testing.T) {
+	attempts := 0
+	a := Agent{Tools: testWorkspace(t)}
+	a.Client = completionFunc(func(history []llm.Message) llm.Message {
+		attempts++
+		if attempts == 1 {
+			return llm.Message{ToolCalls: make([]llm.ToolCall, config.ToolSettings().CallsPerStep+1)}
+		}
+		if len(history) != 2 || !strings.Contains(history[0].Content, "un solo strumento") {
+			t.Fatal(history)
+		}
+		return llm.Message{Role: "assistant", Content: "ok"}
+	})
+	if _, err := a.Ask(context.Background(), "test"); err != nil || attempts != 2 || len(a.History) != 3 || a.History[0].Content != systemPrompt {
+		t.Fatal(err, attempts, a.History)
 	}
 }

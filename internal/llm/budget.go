@@ -59,7 +59,9 @@ func fitPrompt(messages []Message, tools []ToolSpec, window int) ([]Message, int
 		return nil, 0, fmt.Errorf("domanda mancante")
 	}
 	prompt := append([]Message{messages[0]}, compact...)
-	return append(prompt, messages[start:]...), min(output, window-used), nil
+	// Keep a generation margin when the estimated prompt nearly fills the window.
+	remaining := max(config.RunnerSettings().ReserveTokens, window-used-config.RunnerSettings().PromptMargin)
+	return append(prompt, messages[start:]...), min(output, remaining), nil
 }
 
 // Drop only complete tool exchanges from the request, never from saved history.

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -79,7 +80,7 @@ func (a *Agent) Ask(ctx context.Context, prompt string) (string, error) {
 			}
 			request[0].Content += " Rispondi ora con i risultati disponibili e indica cosa resta da verificare. Non chiamare altri strumenti."
 		}
-		m, finish, err := a.Client.Complete(ctx, request, tools)
+		m, finish, err := CompleteStep(ctx, a.Client, request, tools)
 		if err != nil {
 			return "", err
 		}
@@ -100,9 +101,6 @@ func (a *Agent) Ask(ctx context.Context, prompt string) (string, error) {
 		}
 		if final || a.Tools == nil {
 			return "", fmt.Errorf("il modello ha richiesto strumenti anche durante la sintesi")
-		}
-		if len(m.ToolCalls) > config.ToolSettings().CallsPerStep {
-			return "", fmt.Errorf("troppe chiamate agli strumenti in un singolo passo")
 		}
 		seen := map[string]bool{}
 		for _, call := range m.ToolCalls {
@@ -126,5 +124,27 @@ func (a *Agent) Ask(ctx context.Context, prompt string) (string, error) {
 			history = append(history, llm.Message{Role: "tool", ToolCallID: call.ID, Content: result})
 		}
 		progress.Observe(m.ToolCalls, history[len(history)-len(m.ToolCalls):])
+	}
+}
+
+// CompleteStep retries an oversized batch once, before executing any tools.
+func CompleteStep(ctx context.Context, client Completer, request []llm.Message, tools []llm.ToolSpec) (llm.Message, string, error) {
+	limit := config.ToolSettings().CallsPerStep
+	for attempt := 0; ; attempt++ {
+		m, finish, err := client.Complete(ctx, request, tools)
+		if err == nil && len(m.ToolCalls) > limit {
+			err = llm.ErrToolLimit
+		}
+		if !errors.Is(err, llm.ErrToolLimit) {
+			return m, finish, err
+		}
+		if attempt > 0 || len(tools) == 0 || len(request) == 0 {
+			return llm.Message{}, "", fmt.Errorf("%w (tools.calls_per_step = %d), suddividi la richiesta", err, limit)
+		}
+		if err := ctx.Err(); err != nil {
+			return llm.Message{}, "", err
+		}
+		request = append([]llm.Message(nil), request...)
+		request[0].Content += fmt.Sprintf("\nLa risposta precedente ha superato il limite di %d chiamate. Nessuna di quelle chiamate è stata eseguita. Richiedi un solo strumento alla volta e attendi il risultato.", limit)
 	}
 }

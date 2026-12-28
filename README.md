@@ -60,11 +60,14 @@ Lo strumento `write_file` crea nuovi file e le directory mancanti. `edit_file` s
 
 ## Contesto e interruzioni
 
-La chat e /improve usano 32768 token per il modello Qwen predefinito e 4096 per gli altri modelli. Su una nuova installazione configura anche Docker Model Runner prima di avviare la chat.
+La chat e /improve partono da 4096 token anche per Qwen. Se il runner segnala un limite inferiore, il client con budget attivo lo adotta per le richieste successive e riprova una sola volta se può ridurre il prompt. Se il runner segnala un contesto esaurito senza specificare il limite, anche durante lo streaming, il client con budget attivo riprova una sola volta con meno spazio per la risposta e, quando possibile, meno cronologia. La cronologia salvata resta integra.
+
+Per usare 32768 token, configura prima il runner e poi avvia il client con lo stesso limite.
 
 ```fish
 docker model configure --context-size 32768 ai/qwen3.5:9B-UD-Q4_K_XL
 docker model configure show ai/qwen3.5:9B-UD-Q4_K_XL
+go run ./cmd/harness -context-tokens 32768
 ```
 
 Il budget del client è visibile all’avvio. Puoi cambiarlo con `-context-tokens 8192` se hai configurato il runner per quella capacità. Il flag regola solo il client. A ogni richiesta il client stima il costo del prompt e degli strumenti usando circa tre byte JSON per token più un margine. Mantiene i turni recenti che entrano nella finestra, riservando da 512 a 4096 token per la risposta (massimo 2048 sotto i 16384 token). Se uno scambio precedente non entra per via degli strumenti, prova a includere solo la domanda e la risposta finale. Se il turno corrente supera il budget, il client omette dalla richiesta i gruppi di chiamate e risultati più vecchi. Conserva la domanda e il gruppo più recente. Se necessario, abbrevia i risultati più lunghi indicando quanti byte sono stati omessi. La cronologia salvata conserva i risultati originali. Se anche la domanda e le chiamate con i risultati ridotti superano il budget, la richiesta si ferma. La stima può differire dal conteggio del modello. Usa `-context-tokens 0` per disattivarla.

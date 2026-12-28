@@ -12,7 +12,7 @@ func TestNormalize(t *testing.T) {
 		model        string
 		window, want int
 	}{
-		{defaults.Model, -1, 32768}, {"docker.io/" + defaults.Model, -1, 32768}, {"custom", -1, 4096}, {"custom", 0, 0}, {"custom", 1024, 1024},
+		{defaults.Model, -1, 4096}, {"docker.io/" + defaults.Model, -1, 4096}, {"custom", -1, 4096}, {"custom", 0, 0}, {"custom", 1024, 1024},
 	} {
 		cfg := defaults
 		cfg.Model = tc.model
