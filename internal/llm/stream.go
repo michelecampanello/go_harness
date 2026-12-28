@@ -1,4 +1,4 @@
-package main
+package llm
 
 import (
 	"bufio"
@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"localharness/internal/config"
 )
 
 type usage struct {
@@ -30,8 +32,8 @@ type chunk struct {
 }
 
 func (c *Client) readStream(r io.Reader) (Message, string, error) {
-	scanner := bufio.NewScanner(io.LimitReader(r, 8<<20))
-	scanner.Buffer(make([]byte, 4096), 8<<20)
+	scanner := bufio.NewScanner(io.LimitReader(r, int64(config.RunnerSettings().ResponseBytes)))
+	scanner.Buffer(make([]byte, min(4096, config.RunnerSettings().ResponseBytes)), config.RunnerSettings().ResponseBytes)
 	var content, reasoning strings.Builder
 	var calls []ToolCall
 	var finish string

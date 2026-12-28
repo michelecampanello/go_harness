@@ -1,4 +1,4 @@
-package main
+package llm
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"localharness/internal/config"
 )
 
 type Client struct {
@@ -26,12 +28,13 @@ func NewClient(model string) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	return &Client{
-		Endpoint: "http://127.0.0.1:12434/engines/llama.cpp/v1/chat/completions",
+		Endpoint: config.RunnerSettings().Endpoint,
 		Model:    model,
-		HTTP: &http.Client{Transport: transport, Timeout: 5 * time.Minute,
+		HTTP: &http.Client{Transport: transport, Timeout: time.Duration(config.RunnerSettings().TimeoutSeconds) * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
+
 func (c *Client) Complete(ctx context.Context, history []Message, tools []ToolSpec) (Message, string, error) {
 	history, limit, err := fitRequest(history, tools, c.Window)
 	if err != nil {
@@ -75,7 +78,7 @@ func (c *Client) Complete(ctx context.Context, history []Message, tools []ToolSp
 		}
 		return c.readStream(res.Body)
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, int64(config.RunnerSettings().ResponseBytes)))
 	if err != nil {
 		return Message{}, "", err
 	}

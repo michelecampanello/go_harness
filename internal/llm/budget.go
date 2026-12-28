@@ -1,9 +1,11 @@
-package main
+package llm
 
 import (
 	"encoding/json"
 	"fmt"
 	"unicode/utf8"
+
+	"localharness/internal/config"
 )
 
 // Estimate the serialized prompt, including tool schemas and template overhead.
@@ -15,16 +17,16 @@ func estimate(v any) int {
 
 func fitPrompt(messages []Message, tools []ToolSpec, window int) ([]Message, int, error) {
 	if window == 0 {
-		return messages, 2048, nil
+		return messages, config.RunnerSettings().OutputTokens, nil
 	}
 	if len(messages) < 2 || messages[0].Role != "system" {
 		return nil, 0, fmt.Errorf("cronologia non valida")
 	}
-	output := 2048
-	if window >= 16384 {
-		output = 4096
+	output := config.RunnerSettings().OutputTokens
+	if window >= config.RunnerSettings().LargeContextThreshold {
+		output = config.RunnerSettings().LargeOutputTokens
 	}
-	used := estimate(tools) + 128 + estimate(messages[0]) + 6
+	used := estimate(tools) + config.RunnerSettings().PromptMargin + estimate(messages[0]) + 6
 	start := len(messages)
 	var compact []Message
 	for i := len(messages) - 1; i >= 1; i-- {
@@ -35,7 +37,7 @@ func fitPrompt(messages []Message, tools []ToolSpec, window int) ([]Message, int
 		for _, m := range messages[i:start] {
 			cost += estimate(m) + 6
 		}
-		if used+cost+512 > window {
+		if used+cost+config.RunnerSettings().ReserveTokens > window {
 			if start == len(messages) {
 				return nil, 0, fmt.Errorf("turno corrente troppo lungo per il contesto stimato di %d token, riduci la domanda o i dati richiesti", window)
 			}
@@ -43,7 +45,7 @@ func fitPrompt(messages []Message, tools []ToolSpec, window int) ([]Message, int
 			last := messages[start-1]
 			if start-i > 2 && last.Role == "assistant" && len(last.ToolCalls) == 0 && last.Content != "" {
 				pairCost := estimate(messages[i]) + estimate(last) + 12
-				if used+pairCost+512 <= window {
+				if used+pairCost+config.RunnerSettings().ReserveTokens <= window {
 					compact = []Message{messages[i], last}
 					used += pairCost
 				}
@@ -74,7 +76,7 @@ func fitRequest(history []Message, tools []ToolSpec, window int) ([]Message, int
 		return nil, 0, err
 	}
 	// Walk backwards once, retaining the newest complete batches.
-	used := estimate(tools) + 128 + estimate(history[0]) + estimate(history[user]) + 12 + 512
+	used := estimate(tools) + config.RunnerSettings().PromptMargin + estimate(history[0]) + estimate(history[user]) + 12 + config.RunnerSettings().ReserveTokens
 	start := len(history)
 	for start > user+1 {
 		i := start - 1

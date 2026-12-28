@@ -1,4 +1,4 @@
-package main
+package llm
 
 import (
 	"strings"
@@ -47,7 +47,7 @@ func TestBudget(t *testing.T) {
 
 func TestExpandedContext(t *testing.T) {
 	messages := []Message{{Role: "system"}, {Role: "user", Content: "prima"}, {Role: "assistant", ToolCalls: []ToolCall{{ID: "a"}}}, {Role: "tool", ToolCallID: "a", Content: strings.Repeat("x", 60000)}, {Role: "assistant", Content: "risposta"}, {Role: "user", Content: "ora"}}
-	got, limit, err := fitPrompt(messages, nil, qwenWindow)
+	got, limit, err := fitPrompt(messages, nil, 32768)
 	if err != nil || len(got) != 6 || limit != 4096 {
 		t.Fatal(len(got), limit, err)
 	}

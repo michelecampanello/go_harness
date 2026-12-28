@@ -1,0 +1,44 @@
+{
+  "model": "ai/qwen3.5:9B-UD-Q4_K_XL",
+  "workspace": ".",
+  "stream": true,
+  "write": false,
+  "context_turns": 0,
+  "context_tokens": -1,
+  "max_steps": 32,
+  "runner": {
+    "endpoint": "http://127.0.0.1:12434/engines/llama.cpp/v1/chat/completions",
+    "timeout_seconds": 300,
+    "response_bytes": 8388608,
+    "qwen_model": "ai/qwen3.5:9B-UD-Q4_K_XL",
+    "qwen_context": 32768,
+    "fallback_context": 4096,
+    "output_tokens": 2048,
+    "large_context_threshold": 16384,
+    "large_output_tokens": 4096,
+    "reserve_tokens": 512,
+    "prompt_margin": 128
+  },
+  "tools": {
+    "calls_per_step": 8,
+    "read_bytes": 4096,
+    "directory_entries": 100,
+    "max_file_bytes": 1048576
+  },
+  "improve": {
+    "timeout_seconds": 600,
+    "sandbox_seconds": 120,
+    "test_seconds": 45,
+    "log_bytes": 8192,
+    "search_bytes": 2400,
+    "error_chars": 1500,
+    "result_chars": 4500
+  },
+  "ui": {
+    "input_bytes": 1048576,
+    "title_chars": 60,
+    "preview_rows": 8,
+    "refresh_ms": 100,
+    "markdown_width": 100
+  }
+}

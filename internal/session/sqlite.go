@@ -1,4 +1,4 @@
-package main
+package session
 
 import (
 	"database/sql"
@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -17,7 +16,7 @@ type Store struct {
 	project string
 }
 
-func dataDir() (string, error) {
+func DataDir() (string, error) {
 	base := os.Getenv("XDG_DATA_HOME")
 	if !filepath.IsAbs(base) {
 		home, err := os.UserHomeDir()
@@ -29,7 +28,7 @@ func dataDir() (string, error) {
 	return filepath.Join(base, "go-harness"), nil
 }
 
-func openStore(dir, project string) (*Store, error) {
+func Open(dir, project string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
@@ -56,7 +55,7 @@ func openStore(dir, project string) (*Store, error) {
 }
 
 // A single SQL statement commits a whole turn, including any tool calls.
-func (db *Store) save(s *Session) error {
+func (db *Store) Save(s *Session) error {
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
@@ -77,6 +76,7 @@ func (db *Store) save(s *Session) error {
 	}
 	return err
 }
+
 func checkChange(res sql.Result, err error) error {
 	if err != nil {
 		return err
@@ -90,7 +90,8 @@ func checkChange(res sql.Result, err error) error {
 	}
 	return nil
 }
-func (db *Store) load(id int64) (Session, error) {
+
+func (db *Store) Load(id int64) (Session, error) {
 	var s Session
 	var data []byte
 	err := db.QueryRow("SELECT title,state,revision FROM sessions WHERE id=? AND project=?", id, db.project).Scan(&s.Title, &data, &s.Revision)
@@ -104,38 +105,32 @@ func (db *Store) load(id int64) (Session, error) {
 	err = json.Unmarshal(data, &s)
 	return s, err
 }
-func (db *Store) remove(s Session) error {
+
+func (db *Store) Remove(s Session) error {
 	return checkChange(db.Exec("DELETE FROM sessions WHERE project=? AND id=? AND revision=?", db.project, s.ID, s.Revision))
 }
-func (db *Store) list(active int64) error {
+
+type Summary struct {
+	ID      int64
+	Title   string
+	Updated time.Time
+}
+
+func (db *Store) List() ([]Summary, error) {
 	rows, err := db.Query("SELECT id,title,updated FROM sessions WHERE project=? ORDER BY updated DESC,id DESC", db.project)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
-	found := false
+	var sessions []Summary
 	for rows.Next() {
-		var id, ms int64
-		var title string
-		if err := rows.Scan(&id, &title, &ms); err != nil {
-			return err
+		var item Summary
+		var ms int64
+		if err := rows.Scan(&item.ID, &item.Title, &ms); err != nil {
+			return nil, err
 		}
-		found = true
-		mark := " "
-		if id == active {
-			mark = "*"
-		}
-		fmt.Printf(" %s %4d   %s   %s\n", mark, id, time.UnixMilli(ms).Format("02/01/2006 15:04"), title)
+		item.Updated = time.UnixMilli(ms)
+		sessions = append(sessions, item)
 	}
-	if !found {
-		fmt.Println("  Nessuna conversazione salvata per questo progetto.")
-	}
-	return rows.Err()
-}
-func titleFor(p string) string {
-	r := []rune(strings.Join(strings.Fields(p), " "))
-	if len(r) > 60 {
-		return string(r[:59]) + "…"
-	}
-	return string(r)
+	return sessions, rows.Err()
 }

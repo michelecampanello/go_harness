@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"bufio"
@@ -8,19 +8,24 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"localharness/internal/llm"
+	"localharness/internal/session"
+	"localharness/internal/workspace"
 )
 
 func TestPersistence(t *testing.T) {
 	dir := t.TempDir()
-	open := func(project string) *Store {
-		db, e := openStore(dir, project)
+	open := func(project string) *session.Store {
+		db, e := session.Open(dir, project)
 		if e != nil {
 			t.Fatal(e)
 		}
 		t.Cleanup(func() { db.Close() })
 		return db
 	}
-	a := App{db: open("A"), input: bufio.NewScanner(strings.NewReader("no\nsì\n")), client: NewClient("test"), tools: testWorkspace(t)}
+	first := open("A")
+	a := App{db: first, input: bufio.NewScanner(strings.NewReader("no\nsì\n")), client: llm.NewClient("test"), tools: &workspace.Workspace{}}
 	cmd := func(c string) {
 		t.Helper()
 		if err := a.command(c); err != nil {
@@ -38,7 +43,7 @@ func TestPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd("/rename Prova SQLite")
-	a.db.Close()
+	first.Close()
 	a.db = open("A")
 	cmd("/new")
 	cmd("/sessions")
@@ -47,11 +52,11 @@ func TestPersistence(t *testing.T) {
 	if s.Title != "Prova SQLite" || !s.Thinking || s.Stats.Output != 4 || len(s.History) != 3 || s.History[2].Content != "**Ciao**" {
 		t.Fatal(s)
 	}
-	if _, err := open("B").load(1); err == nil {
+	if _, err := open("B").Load(1); err == nil {
 		t.Fatal("workspace errato")
 	}
 	cmd("/undo")
-	if err := a.db.save(&s); err == nil {
+	if err := a.db.Save(&s); err == nil {
 		t.Fatal("scrittura concorrente")
 	}
 	cmd("/resume 1")
@@ -69,13 +74,13 @@ func TestPersistence(t *testing.T) {
 }
 
 func TestUndoTools(t *testing.T) {
-	db, e := openStore(t.TempDir(), "A")
+	db, e := session.Open(t.TempDir(), "A")
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer db.Close()
 	a := App{db: db}
-	s := Session{History: []Message{{Role: "system"}, {Role: "user"}, {Role: "assistant"}, {Role: "user"}, {Role: "assistant", ToolCalls: []ToolCall{{ID: "call"}}}, {Role: "tool", ToolCallID: "call"}, {Role: "assistant"}}}
+	s := session.Session{History: []llm.Message{{Role: "system"}, {Role: "user"}, {Role: "assistant"}, {Role: "user"}, {Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "call"}}}, {Role: "tool", ToolCallID: "call"}, {Role: "assistant"}}}
 	if err := a.commit(s); err != nil {
 		t.Fatal(err)
 	}
@@ -84,5 +89,21 @@ func TestUndoTools(t *testing.T) {
 	}
 	if len(a.current.History) != 3 {
 		t.Fatal(a.current)
+	}
+}
+
+func TestWriteMode(t *testing.T) {
+	a := App{tools: &workspace.Workspace{}}
+	for _, enabled := range []bool{true, false} {
+		cmd := "/write off"
+		if enabled {
+			cmd = "/write on"
+		}
+		if err := a.command(cmd); err != nil || a.tools.Writable != enabled {
+			t.Fatal(cmd, err)
+		}
+	}
+	if a.command("/write yes") == nil || a.tools.Writable {
+		t.Fatal("argomento non valido")
 	}
 }

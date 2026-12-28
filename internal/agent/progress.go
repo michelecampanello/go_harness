@@ -1,22 +1,24 @@
-package main
+package agent
 
 import (
 	"encoding/json"
 	"slices"
+
+	"localharness/internal/llm"
 )
 
 // Compare actions and results, ignoring the fresh IDs assigned by the runner.
 type observation struct {
-	FunctionCall
+	llm.FunctionCall
 	result string
 }
 
-type progressState struct {
+type Progress struct {
 	recent  [][]observation
 	repeats int
 }
 
-func (p *progressState) observe(calls []ToolCall, results []Message) {
+func (p *Progress) Observe(calls []llm.ToolCall, results []llm.Message) {
 	batch := make([]observation, len(calls))
 	for i, call := range calls {
 		fn := call.Function
@@ -46,11 +48,13 @@ func (p *progressState) observe(calls []ToolCall, results []Message) {
 	}
 }
 
-func (p progressState) request(history []Message) []Message {
+func (p Progress) Request(history []llm.Message) []llm.Message {
 	if p.repeats < 2 {
 		return history
 	}
-	request := append([]Message(nil), history...)
+	request := append([]llm.Message(nil), history...)
 	request[0].Content += "\nStai ripetendo le stesse operazioni con risultati identici. Usa i risultati disponibili, cambia strategia o concludi spiegando cosa manca."
 	return request
 }
+
+func (p Progress) Stalled() bool { return p.repeats >= 3 }

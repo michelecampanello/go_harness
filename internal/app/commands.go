@@ -1,12 +1,19 @@
-package main
+package app
 
 import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"localharness/internal/improve"
+	"localharness/internal/session"
+	"localharness/internal/ui"
 )
 
+const writeWarning = "  Scrittura diretta attiva · modifiche immediate senza conferma · /write off per disattivarla"
+
 const help = `
+  /write [on|off]  Mostra o cambia la scrittura diretta per questa esecuzione
   /improve [scopo] Proponi modifiche isolate e verificate al progetto Go
   /new [titolo]    Apri una chat, salvata al primo scambio
   /sessions        Elenca le chat del progetto (* indica quella attiva)
@@ -26,28 +33,47 @@ func (a *App) command(line string) error {
 	arg = strings.TrimSpace(arg)
 	s := a.current
 	switch cmd {
+	case "/write":
+		switch arg {
+		case "on":
+			a.tools.Writable = true
+		case "off":
+			a.tools.Writable = false
+		case "":
+		default:
+			return fmt.Errorf("uso: /write [on|off]")
+		}
+		if a.tools.Writable {
+			fmt.Println(writeWarning)
+		} else {
+			fmt.Println("  Chat in sola lettura")
+		}
 	case "/improve":
-		return a.improve(arg)
+		return improve.Run(a.tools.Root, a.client, a.input, arg, a.maxSteps)
 	case "/help":
 		fmt.Println(help)
 	case "/new", "/reset", "/clear":
-		a.current = Session{Title: titleFor(arg)}
+		a.current = session.Session{Title: session.TitleFor(arg)}
 		fmt.Println("  Nuova chat · thinking disattivato")
 	case "/sessions":
-		return a.db.list(s.ID)
+		sessions, err := a.db.List()
+		if err != nil {
+			return err
+		}
+		ui.RenderSessions(sessions, s.ID)
 	case "/resume", "/delete":
 		id, err := strconv.ParseInt(arg, 10, 64)
 		if err != nil || id < 1 {
 			return fmt.Errorf("uso: %s ID", cmd)
 		}
-		target, err := a.db.load(id)
+		target, err := a.db.Load(id)
 		if err != nil {
 			return err
 		}
 		if cmd == "/resume" {
 			a.current = target
 			fmt.Printf("  #%d %s · thinking %t\n", id, target.Title, target.Thinking)
-			history(target)
+			ui.History(target)
 			return nil
 		}
 		fmt.Printf("  Eliminare #%d «%s»? Digita sì per confermare: ", id, target.Title)
@@ -55,11 +81,11 @@ func (a *App) command(line string) error {
 			fmt.Println("Annullato.")
 			return nil
 		}
-		if err := a.db.remove(target); err != nil {
+		if err := a.db.Remove(target); err != nil {
 			return err
 		}
 		if s.ID == id {
-			a.current = Session{}
+			a.current = session.Session{}
 		}
 		fmt.Println("  Sessione eliminata.")
 	case "/rename", "/think":
@@ -67,7 +93,7 @@ func (a *App) command(line string) error {
 			if arg == "" {
 				return fmt.Errorf("uso: /rename titolo")
 			}
-			s.Title = titleFor(arg)
+			s.Title = session.TitleFor(arg)
 		} else {
 			s.Thinking = !s.Thinking
 		}
@@ -96,9 +122,9 @@ func (a *App) command(line string) error {
 	case "/model":
 		fmt.Println(a.client.Model)
 	case "/stats":
-		stats(s.Stats)
+		ui.ShowStats(s.Stats)
 	case "/history":
-		history(s)
+		ui.History(s)
 	default:
 		return fmt.Errorf("comando sconosciuto, usa /help")
 	}

@@ -1,4 +1,4 @@
-package main
+package workspace
 
 import (
 	"encoding/json"
@@ -8,12 +8,19 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"localharness/internal/config"
+	"localharness/internal/llm"
 )
 
-type Workspace struct{ Root *os.Root }
+type Workspace struct {
+	Root     *os.Root
+	Writable bool
+	OnSave   func(string)
+}
 
-func spec(name, desc string) ToolSpec {
-	var t ToolSpec
+func Spec(name, desc string) llm.ToolSpec {
+	var t llm.ToolSpec
 	t.Type = "function"
 	t.Function.Name = name
 	t.Function.Description = desc
@@ -23,12 +30,18 @@ func spec(name, desc string) ToolSpec {
 	}
 	return t
 }
-func (w *Workspace) Specs() []ToolSpec {
-	read := spec("read_file", "Legge fino a 4096 byte di testo. Per continuare usa l'offset indicato nel risultato.")
+
+func (w *Workspace) Specs() []llm.ToolSpec {
+	read := Spec("read_file", fmt.Sprintf("Legge fino a %d byte di testo. Per continuare usa l'offset indicato nel risultato.", config.ToolSettings().ReadBytes))
 	properties := read.Function.Parameters["properties"].(map[string]any)
 	properties["offset"] = map[string]any{"type": "integer", "minimum": 0, "description": "Posizione in byte, inizialmente 0."}
-	return []ToolSpec{spec("list_directory", "Elenca file e directory del progetto in sola lettura."), read}
+	specs := []llm.ToolSpec{Spec("list_directory", "Elenca file e directory del progetto in sola lettura."), read}
+	if w.Writable {
+		specs = append(specs, writeSpec("edit_file", "Modifica subito un file esistente sostituendo un testo esatto univoco.", "old", "new"), writeSpec("write_file", "Crea subito un nuovo file di testo senza sovrascrivere.", "content"))
+	}
+	return specs
 }
+
 func safePath(p string) (string, error) {
 	if p == "" || !filepath.IsLocal(p) {
 		return "", fmt.Errorf("specifica un percorso relativo interno al progetto")
@@ -41,12 +54,16 @@ func safePath(p string) (string, error) {
 	}
 	return p, nil
 }
-func (w *Workspace) Execute(call FunctionCall) (result string) {
+
+func (w *Workspace) Execute(call llm.FunctionCall) (result string) {
 	defer func() {
 		if r := recover(); r != nil {
 			result = "Errore interno dello strumento"
 		}
 	}()
+	if w.Writable && (call.Name == "edit_file" || call.Name == "write_file") {
+		return w.write(call)
+	}
 	var args struct {
 		Path   string `json:"path"`
 		Offset *int64 `json:"offset,omitempty"`
@@ -81,13 +98,13 @@ func (w *Workspace) Execute(call FunctionCall) (result string) {
 			return "Errore: " + e.Error()
 		}
 		defer f.Close()
-		entries, e := f.ReadDir(101)
+		entries, e := f.ReadDir(config.ToolSettings().DirectoryEntries + 1)
 		if e != nil && e != io.EOF {
 			return "Errore: " + e.Error()
 		}
 		var b strings.Builder
 		for i, entry := range entries {
-			if i >= 100 {
+			if i >= config.ToolSettings().DirectoryEntries {
 				b.WriteString("[elenco troncato]\n")
 				break
 			}
@@ -120,14 +137,15 @@ func (w *Workspace) Execute(call FunctionCall) (result string) {
 		if _, e := f.Seek(offset, io.SeekStart); e != nil {
 			return "Errore: offset non disponibile"
 		}
-		data, e := io.ReadAll(io.LimitReader(f, 4097))
+		limit := config.ToolSettings().ReadBytes
+		data, e := io.ReadAll(io.LimitReader(f, int64(limit+1)))
 		if e != nil {
 			return "Errore: " + e.Error()
 		}
-		truncated := len(data) > 4096
+		truncated := len(data) > limit
 		if truncated {
-			end := 4096
-			for end > 4092 && !utf8.RuneStart(data[end]) {
+			end := limit
+			for end > limit-utf8.UTFMax && !utf8.RuneStart(data[end]) {
 				end--
 			}
 			data = data[:end]
