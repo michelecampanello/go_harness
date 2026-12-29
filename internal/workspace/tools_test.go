@@ -71,11 +71,11 @@ func TestReadFileOffset(t *testing.T) {
 func TestDirectWrites(t *testing.T) {
 	w := testWorkspace(t)
 	create := llm.FunctionCall{Name: "write_file", Arguments: `{"path":"docs/a.txt","content":"uno due due"}`}
-	if len(w.Specs()) != 2 || !strings.HasPrefix(w.Execute(create), "Errore:") {
+	if len(w.Specs()) != 4 || !strings.HasPrefix(w.Execute(create), "Errore:") {
 		t.Fatal("scrittura in sola lettura")
 	}
 	w.Writable = true
-	if len(w.Specs()) != 4 {
+	if len(w.Specs()) != 6 {
 		t.Fatal("strumenti mancanti")
 	}
 	if result := w.Execute(create); !strings.HasPrefix(result, "File salvato:") {
@@ -130,5 +130,33 @@ func TestWriteBoundaries(t *testing.T) {
 		if err := w.saveText("bad", "", data, true); err == nil {
 			t.Fatal("contenuto non valido")
 		}
+	}
+}
+
+func TestSearch(t *testing.T) {
+	w := testWorkspace(t)
+	for name, text := range map[string]string{".hidden": "needle", "binary": "needle\x00", "code.go": "first\nneedle🌍"} {
+		if err := w.Root.WriteFile(name, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Root.Symlink(".hidden", "alias"); err != nil {
+		t.Fatal(err)
+	}
+	call := llm.FunctionCall{Name: "search_code", Arguments: `{"query":"needle"}`}
+	if got := w.Execute(call); got != "code.go:2: needle🌍\n" {
+		t.Fatal(got)
+	}
+	w.SearchBytes = 19
+	if got := w.Execute(call); got != "code.go:2: needle\n[risultati troncati]" {
+		t.Fatal(got)
+	}
+	call = llm.FunctionCall{Name: "find_files", Arguments: `{"query":".go"}`}
+	if got := w.Execute(call); got != "code.go\n" {
+		t.Fatal(got)
+	}
+	call.Arguments = `{"query":""}`
+	if !strings.HasPrefix(w.Execute(call), "Errore:") {
+		t.Fatal("query vuota accettata")
 	}
 }

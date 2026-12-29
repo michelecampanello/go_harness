@@ -14,9 +14,12 @@ import (
 )
 
 type Workspace struct {
-	Root     *os.Root
-	Writable bool
-	OnSave   func(string)
+	Confirm     func(path, before, after string, create bool) bool
+	Root        *os.Root
+	Writable    bool
+	OnSave      func(string)
+	Done        <-chan struct{}
+	SearchBytes int
 }
 
 func Spec(name, desc string) llm.ToolSpec {
@@ -36,6 +39,15 @@ func (w *Workspace) Specs() []llm.ToolSpec {
 	properties := read.Function.Parameters["properties"].(map[string]any)
 	properties["offset"] = map[string]any{"type": "integer", "minimum": 0, "description": "Posizione in byte, inizialmente 0."}
 	specs := []llm.ToolSpec{Spec("list_directory", "Elenca file e directory del progetto in sola lettura."), read}
+	for _, item := range []struct{ name, desc string }{
+		{"search_code", "Cerca testo letterale nei file del progetto. Restituisce percorso, riga e testo."},
+		{"find_files", "Cerca file per sottostringa letterale del percorso relativo."},
+	} {
+		t := Spec(item.name, item.desc)
+		t.Function.Parameters["properties"] = map[string]any{"query": map[string]any{"type": "string", "minLength": 1}}
+		t.Function.Parameters["required"] = []string{"query"}
+		specs = append(specs, t)
+	}
 	if w.Writable {
 		specs = append(specs, writeSpec("edit_file", "Modifica subito un file esistente sostituendo un testo esatto univoco.", "old", "new"), writeSpec("write_file", "Crea subito un nuovo file di testo senza sovrascrivere.", "content"))
 	}
@@ -61,6 +73,9 @@ func (w *Workspace) Execute(call llm.FunctionCall) (result string) {
 			result = "Errore interno dello strumento"
 		}
 	}()
+	if call.Name == "search_code" || call.Name == "find_files" {
+		return w.search(call)
+	}
 	if w.Writable && (call.Name == "edit_file" || call.Name == "write_file") {
 		return w.write(call)
 	}

@@ -25,7 +25,7 @@ func (p *proposal) plan(ctx context.Context, client agent.Completer, goal string
 		return err
 	}
 	defer root.Close()
-	w := &workspace.Workspace{Root: root}
+	w := &workspace.Workspace{Root: root, Done: ctx.Done(), SearchBytes: config.ImproveSettings().SearchBytes}
 	specs := improveSpecs(w)
 	history := []llm.Message{{Role: "system", Content: improvePrompt}, {Role: "user", Content: goal}}
 	tested := false

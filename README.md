@@ -9,7 +9,7 @@ go test ./...
 go run ./cmd/harness -workspace .
 ```
 
-Per usare un altro progetto sostituisci il punto dopo -workspace con il percorso della cartella. Il modello predefinito è ai/qwen3.5:9B-UD-Q4_K_XL. Puoi cambiarlo con -model. Il client contatta il backend llama.cpp su 127.0.0.1:12434. Il terminale mostra in tempo reale le ultime otto righe della risposta e poi il Markdown completo formattato da Glamour, come in `/history`. Con `-stream=false` salti l’anteprima. L’output reindirizzato rimane in testo semplice. Imposta NO_COLOR=1 per il testo semplice.
+Per usare un altro progetto sostituisci il punto dopo -workspace con il percorso della cartella. Il modello predefinito è `hf.co/Qwen/Qwen3-0.6B`. Puoi cambiarlo con -model. Docker Model Runner seleziona il backend su 127.0.0.1:12434. Per questa versione BF16 serve vLLM. Con `-stream` il terminale mostra in tempo reale le ultime otto righe della risposta e poi il Markdown completo formattato da Glamour, come in `/history`. Per impostazione predefinita l’anteprima è disattivata. L’output reindirizzato rimane in testo semplice. Imposta NO_COLOR=1 per il testo semplice.
 
 ## Configurazione
 
@@ -43,17 +43,44 @@ I flag espliciti hanno precedenza sul file indicato con `-config`, che a sua vol
 
 Con `context_tokens` a -1, il modello identificato da `runner.qwen_model` usa `runner.qwen_context`. Gli altri modelli usano `runner.fallback_context`. Il valore 0 disattiva il budget. I limiti descritti di seguito sono quelli predefiniti.
 
+### Profili per modello
+
+Puoi inserire `profiles` nel file passato a `-config`. Esempio facoltativo per limitare le chiamate simultanee del modello piccolo e usare una finestra più ampia per il secondo modello se il runner la supporta.
+
+```json
+{
+  "profiles": {
+    "hf.co/Qwen/Qwen3-0.6B": {
+      "context_tokens": 4096,
+      "context_turns": 4,
+      "max_steps": 12,
+      "calls_per_step": 1
+    },
+    "ai/qwen3.5:9B-UD-Q4_K_XL": {
+      "context_tokens": 32768,
+      "max_steps": 32,
+      "calls_per_step": 8
+    }
+  }
+}
+```
+
+Il modello selezionato con `-model` ha precedenza su quello nel file. La ricerca usa prima il nome esatto, poi prova senza il prefisso `docker.io/`. Le opzioni del profilo prevalgono sui valori generali del file, mentre i flag espliciti prevalgono sul profilo. I campi omessi mantengono il valore generale. Senza profilo corrispondente restano attive le impostazioni generali.
+
 ## Modifiche dirette
 
-La chat parte con la scrittura diretta attiva nella cartella scelta con `-workspace` (di default quella corrente). Per avviare in sola lettura usa `go run ./cmd/harness -write=false`. Durante la chat, `/write` mostra la modalità, `/write off` disattiva la scrittura e `/write on` la riattiva. La scelta vale per l’intera esecuzione, anche cambiando chat.
+La chat parte in sola lettura nella cartella scelta con `-workspace` (di default quella corrente). Per abilitare la scrittura usa `go run ./cmd/harness -write`. Durante la chat, `/write` mostra la modalità, `/write off` disattiva la scrittura e `/write on` la riattiva. La scelta vale per l’intera esecuzione, anche cambiando chat.
+
+Con `/write confirm` il terminale mostra il percorso e le righe modificate prima di ogni scrittura. Le righe sono tra virgolette e i caratteri di controllo sono visibili come sequenze di escape. Digita esattamente `applica` per autorizzare il singolo file. Qualsiasi altra risposta rifiuta l’operazione. `/write read` e `/write auto` sono sinonimi di `/write off` e `/write on`.
 
 ```text
+/write on
 Crea docs/note.md con il titolo "Note del progetto".
 In docs/note.md sostituisci "Note del progetto" con "Note di sviluppo".
 /write off
 ```
 
-Con la scrittura attiva il modello può applicare modifiche immediate senza conferma e senza test automatici. Usa un workspace fidato e controlla le differenze con `git diff` e i file nuovi con `git status`. Le modifiche restano su disco anche dopo Ctrl+C, errori o `/undo`. Per una proposta da verificare e approvare usa `/improve`.
+Con `/write on` il modello può applicare modifiche immediate senza conferma e senza test automatici. Usa un workspace fidato e controlla le differenze con `git diff` e i file nuovi con `git status`. Le modifiche restano su disco anche dopo Ctrl+C, errori o `/undo`. Per una proposta da verificare e approvare usa `/improve`.
 
 Lo strumento `write_file` crea nuovi file e le directory mancanti. `edit_file` sostituisce una sola occorrenza esatta in un file esistente. Sono ammessi file di testo UTF-8 fino a 1 MiB con percorsi relativi, senza componenti nascosti o link simbolici. La sostituzione conserva i bit di permesso del file, ma può cambiare altri metadati e separa eventuali collegamenti fisici.
 
@@ -64,8 +91,8 @@ La chat e /improve usano il budget indicato nella configurazione per il modello 
 Per usare 32768 token, configura prima il runner e poi avvia il client con lo stesso limite.
 
 ```fish
-docker model configure --context-size 32768 ai/qwen3.5:9B-UD-Q4_K_XL
-docker model configure show ai/qwen3.5:9B-UD-Q4_K_XL
+docker model configure --context-size 32768 hf.co/Qwen/Qwen3-0.6B
+docker model configure show hf.co/Qwen/Qwen3-0.6B
 go run ./cmd/harness -context-tokens 32768
 ```
 
@@ -104,6 +131,9 @@ Al riavvio digita /sessions e poi /resume 1 sostituendo 1 con l'ID mostrato. Il 
 - /delete ID richiede di digitare sì. Se elimini la chat attiva riparti da zero.
 - /undo annulla l'ultimo turno inclusi i tool, mantenendo le statistiche cumulative.
 - /reset e /clear aprono una chat vuota lasciando recuperabile la precedente.
+- `/compact` chiede al modello una sintesi dei turni completati, senza strumenti. Per conversazioni lunghe può richiedere più chiamate. Considera domande, risposte finali e conferme di salvataggio dei file. Il modello può omettere dettagli. Controlla la sintesi stampata prima di continuare.
+- La sintesi è salvata nella sessione e sostituisce i turni sintetizzati nel contesto come uno scambio precedente, soggetto al budget in token. `/history` conserva la cronologia originale. Un altro `/compact` aggiorna la sintesi con i turni nuovi. `/compact off` ripristina il contesto originale con i limiti configurati. `/undo` invalida la sintesi se rimuove un turno già sintetizzato.
+- `/context` stima i token della prossima richiesta a domanda vuota, i turni inclusi e il limite di risposta. Tiene conto degli strumenti attivi e del budget corrente senza contattare il modello.
 - /think cambia il thinking, inizialmente disattivato. /model e /stats mostrano i dati della sessione. /help elenca i comandi.
 - /exit chiude il programma. Per inviare un percorso assoluto come testo scrivi ad esempio // /home/nome.
 
@@ -111,11 +141,13 @@ Al riavvio digita /sessions e poi /resume 1 sostituendo 1 con l'ID mostrato. Il 
 
 Il database si trova in $XDG_DATA_HOME/go-harness/sessions.db oppure ~/.local/share/go-harness/sessions.db. Contiene testo in chiaro, inclusi frammenti di file letti dai tool. Non condividerlo. La cancellazione è logica e non garantisce la sovrascrittura dei dati. Ogni turno completato aggiorna il record in una singola operazione. Se una seconda istanza modifica lo stesso record, ricaricalo con /resume prima di continuare.
 
-Gli strumenti list_directory e read_file operano in sola lettura tramite os.OpenRoot. Scegli un progetto fidato senza segreti. Ogni lettura restituisce fino a 4096 byte di testo. Se il file continua, il modello riceve il valore di `offset` in byte per la lettura successiva. Ogni elenco contiene fino a 100 elementi. La cronologia non viene compressa. Ogni chiamata può generare fino a 4096 token. I test usano un server HTTP simulato e database temporanei.
+La chat e `/improve` offrono due ricerche letterali sensibili alle maiuscole. `find_files` cerca nel percorso relativo e `search_code` restituisce le righe corrispondenti con percorso e numero. Entrambi accettano `{"query":"testo"}` e ignorano elementi nascosti, link simbolici, vendor e node_modules. La ricerca visita fino a 10.000 elementi. Per il contenuto considera file UTF-8 fino a `tools.max_file_bytes` e legge fino a 64 MiB complessivi. I risultati sono limitati da `tools.read_bytes` in chat e `improve.search_bytes` nella proposta.
+
+Gli strumenti list_directory e read_file operano in sola lettura tramite os.OpenRoot. Scegli un progetto fidato senza segreti. Ogni lettura restituisce fino a 4096 byte di testo. Se il file continua, il modello riceve il valore di `offset` in byte per la lettura successiva. Ogni elenco contiene fino a 100 elementi. La cronologia salvata rimane completa. Ogni chiamata può generare fino a 4096 token. I test usano un server HTTP simulato e database temporanei.
 
 ## Migliorare la harness con /improve
 
-Avvia `go run ./cmd/harness -workspace .` nella radice di questa harness su CachyOS. Servono Bubblewrap (`bwrap`), GNU diff e le dipendenze Go già presenti nella cache. La modalità di proposta funziona anche con la scrittura diretta disattivata.
+Avvia `go run ./cmd/harness -workspace .` nella radice di questa harness su CachyOS. Servono Bubblewrap (`bwrap`), GNU diff e le dipendenze Go già presenti nella cache. Le modifiche approvate vengono pubblicate atomicamente per singolo file. Su errore il programma tenta il ripristino. Un’interruzione improvvisa può lasciare applicata parte di una proposta con più file. La modalità di proposta funziona anche con la scrittura diretta disattivata.
 
 ```text
 /improve Aggiungi un test per /rename senza titolo in internal/app/app_test.go

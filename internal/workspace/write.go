@@ -64,6 +64,14 @@ func (w *Workspace) saveText(path, old, text string, create bool) error {
 	if !validText(text) {
 		return fmt.Errorf("serve testo UTF-8 fino a %d byte", config.ToolSettings().MaxFileBytes)
 	}
+	if create && w.Confirm != nil && !w.Confirm(path, "", text, true) {
+		return fmt.Errorf("creazione rifiutata, non riproporre la modifica")
+	}
+	select {
+	case <-w.Done:
+		return fmt.Errorf("scrittura annullata")
+	default:
+	}
 	dir := ""
 	parts := strings.Split(path, "/")
 	for _, part := range parts[:len(parts)-1] {
@@ -79,14 +87,14 @@ func (w *Workspace) saveText(path, old, text string, create bool) error {
 			return fmt.Errorf("directory non valida: %s", dir)
 		}
 	}
-	mode := os.FileMode(0600)
+	var expected *string
 	var original string
 	if !create {
 		info, err := w.Root.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > int64(config.ToolSettings().MaxFileBytes) || info.Mode().Perm()&0222 == 0 {
 			return fmt.Errorf("serve un file regolare scrivibile fino a %d byte", config.ToolSettings().MaxFileBytes)
 		}
-		mode = info.Mode().Perm()
+		expected = &original
 		original, err = w.readText(path)
 		if err != nil {
 			return err
@@ -99,15 +107,41 @@ func (w *Workspace) saveText(path, old, text string, create bool) error {
 			return fmt.Errorf("risultato oltre %d byte", config.ToolSettings().MaxFileBytes)
 		}
 	}
+	if !create && w.Confirm != nil && !w.Confirm(path, original, text, create) {
+		return fmt.Errorf("scrittura rifiutata, non riproporre la modifica")
+	}
+	select {
+	case <-w.Done:
+		return fmt.Errorf("scrittura annullata")
+	default:
+	}
+	return w.Publish(path, text, expected, 0600)
+}
+
+// Publish installs a complete file in a validated directory. A nil expected
+// value requires creation without replacement. Existing files retain permissions.
+func (w *Workspace) Publish(path, text string, expected *string, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	if expected != nil {
+		info, err := w.Root.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0222 == 0 {
+			return fmt.Errorf("file non modificabile: %s", path)
+		}
+		mode = info.Mode().Perm()
+	}
 	// Publish only a complete file. Link refuses to replace an existing name.
 	tmp := filepath.Join(dir, ".harness-"+rand.Text())
-	f, err := w.Root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	createMode := mode
+	if expected != nil {
+		createMode = 0600
+	}
+	f, err := w.Root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, createMode)
 	if err != nil {
 		return err
 	}
 	defer w.Root.Remove(tmp)
 	_, err = f.WriteString(text)
-	if err == nil {
+	if err == nil && expected != nil {
 		err = f.Chmod(mode)
 	}
 	closeErr := f.Close()
@@ -117,11 +151,11 @@ func (w *Workspace) saveText(path, old, text string, create bool) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if create {
+	if expected == nil {
 		return w.Root.Link(tmp, path)
 	}
 	current, err := w.readText(path)
-	if err != nil || current != original {
+	if err != nil || current != *expected {
 		return fmt.Errorf("file cambiato durante la modifica, rileggilo")
 	}
 	return w.Root.Rename(tmp, path)

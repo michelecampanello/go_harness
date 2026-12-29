@@ -43,7 +43,7 @@ func TestAgentToolRoundtrip(t *testing.T) {
 			http.Error(rw, "bad JSON", 400)
 			return
 		}
-		if len(req.Tools) != 2 {
+		if len(req.Tools) != len(w.Specs()) {
 			t.Error("missing tools")
 		}
 		count++

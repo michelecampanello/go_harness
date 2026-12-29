@@ -17,18 +17,26 @@ import (
 //go:embed config.json
 var embedded []byte
 
+type Profile struct {
+	ContextTokens *int `json:"context_tokens"`
+	ContextTurns  *int `json:"context_turns"`
+	MaxSteps      *int `json:"max_steps"`
+	CallsPerStep  *int `json:"calls_per_step"`
+}
+
 type Config struct {
-	Model         string  `json:"model"`
-	Workspace     string  `json:"workspace"`
-	Stream        bool    `json:"stream"`
-	Write         bool    `json:"write"`
-	ContextTurns  int     `json:"context_turns"`
-	ContextTokens int     `json:"context_tokens"`
-	MaxSteps      int     `json:"max_steps"`
-	Runner        Runner  `json:"runner"`
-	Tools         Tools   `json:"tools"`
-	Improve       Improve `json:"improve"`
-	UI            UI      `json:"ui"`
+	Profiles      map[string]Profile `json:"profiles"`
+	Model         string             `json:"model"`
+	Workspace     string             `json:"workspace"`
+	Stream        bool               `json:"stream"`
+	Write         bool               `json:"write"`
+	ContextTurns  int                `json:"context_turns"`
+	ContextTokens int                `json:"context_tokens"`
+	MaxSteps      int                `json:"max_steps"`
+	Runner        Runner             `json:"runner"`
+	Tools         Tools              `json:"tools"`
+	Improve       Improve            `json:"improve"`
+	UI            UI                 `json:"ui"`
 }
 
 type Runner struct {
@@ -125,22 +133,39 @@ func parse(args []string, out io.Writer) (Config, error) {
 	if flags.NArg() != 0 {
 		return c, fmt.Errorf("argomento inatteso: %s", flags.Arg(0))
 	}
+	overrides := map[string]string{}
+	flags.Visit(func(f *flag.Flag) { overrides[f.Name] = f.Value.String() })
 	if *path != "" {
 		data, err := os.ReadFile(*path)
 		if err != nil {
 			return c, err
 		}
-		// Restore explicitly supplied flags after applying the file, regardless of order.
-		overrides := map[string]string{}
-		flags.Visit(func(f *flag.Flag) { overrides[f.Name] = f.Value.String() })
 		c = defaults
 		if err := decode(data, &c); err != nil {
 			return c, fmt.Errorf("%s: %w", *path, err)
 		}
-		for k, v := range overrides {
-			if err := flags.Set(k, v); err != nil {
-				return c, err
-			}
+	}
+	if model, ok := overrides["model"]; ok {
+		c.Model = model
+	}
+	for name, profile := range c.Profiles {
+		if strings.TrimSpace(name) == "" {
+			return c, errors.New("modello del profilo vuoto")
+		}
+		check := c
+		profile.apply(&check)
+		if err := check.Normalize(); err != nil {
+			return c, fmt.Errorf("profilo %q: %w", name, err)
+		}
+	}
+	profile, ok := c.Profiles[c.Model]
+	if !ok {
+		profile = c.Profiles[strings.TrimPrefix(c.Model, "docker.io/")]
+	}
+	profile.apply(&c)
+	for k, v := range overrides {
+		if err := flags.Set(k, v); err != nil {
+			return c, err
 		}
 	}
 	err := c.Normalize()
@@ -199,4 +224,19 @@ func (c *Config) Normalize() error {
 		return errors.New("-context-turns deve essere >= 0")
 	}
 	return nil
+}
+
+func (p Profile) apply(c *Config) {
+	if p.ContextTokens != nil {
+		c.ContextTokens = *p.ContextTokens
+	}
+	if p.ContextTurns != nil {
+		c.ContextTurns = *p.ContextTurns
+	}
+	if p.MaxSteps != nil {
+		c.MaxSteps = *p.MaxSteps
+	}
+	if p.CallsPerStep != nil {
+		c.Tools.CallsPerStep = *p.CallsPerStep
+	}
 }

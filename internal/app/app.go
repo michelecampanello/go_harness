@@ -37,8 +37,10 @@ type App struct {
 
 func (a *App) loop() error {
 	for {
-		prompt := "❯ Tu"
-		if a.tools.Writable {
+		prompt := "❯"
+		if a.tools.Confirm != nil {
+			prompt = "✎ Conferma · " + prompt
+		} else if a.tools.Writable {
 			prompt = "✎ Scrittura · " + prompt
 		}
 		fmt.Printf("\n  %s ", ui.Label("36", prompt))
@@ -87,6 +89,7 @@ func (a *App) ask(ctx context.Context, p string) error {
 	a.client.Thinking = s.Thinking
 	a.client.Meter = llm.Stats{}
 	tools := *a.tools
+	tools.Done = ctx.Done()
 	if tools.Writable {
 		var saved []string
 		tools.OnSave = func(path string) { saved = append(saved, path) }
@@ -98,7 +101,8 @@ func (a *App) ask(ctx context.Context, p string) error {
 			fmt.Fprintf(os.Stderr, "  Workspace · scritture completate: %q\n", saved)
 		}()
 	}
-	agent := agent.Agent{MaxSteps: a.maxSteps, ContextTurns: a.contextTurns, Client: a.client, History: s.History, Tools: &tools, Log: os.Stderr}
+	agent := a.chat()
+	agent.Tools = &tools
 	printed := false
 	if a.stream {
 		stop := ui.StartStream(a.client, &printed)
@@ -125,4 +129,9 @@ func (a *App) ask(ctx context.Context, p string) error {
 	fmt.Printf("  #%d · ", a.current.ID)
 	ui.ShowStats(m)
 	return nil
+}
+
+func (a *App) chat() *agent.Agent {
+	s := a.current
+	return &agent.Agent{MaxSteps: a.maxSteps, ContextTurns: a.contextTurns, Client: a.client, History: s.History, Summary: s.Summary, Summarized: s.Summarized, Tools: a.tools, Log: os.Stderr}
 }

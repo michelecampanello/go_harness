@@ -24,3 +24,14 @@ func TestOversizedToolResult(t *testing.T) {
 		t.Fatal(err, len(got))
 	}
 }
+
+func TestPreviewContext(t *testing.T) {
+	h := []Message{{Role: "system"}, {Role: "user", Content: strings.Repeat("x", 9000)}, {Role: "assistant", Content: "ok"}}
+	used, turns, output, err := PreviewContext(h, nil, 1400)
+	if err != nil || turns != 0 || used <= 0 || output <= 0 || used+output > 1400 {
+		t.Fatal(used, turns, output, err)
+	}
+	if _, turns, _, err := PreviewContext(h, nil, 0); err != nil || turns != 1 {
+		t.Fatal(turns, err)
+	}
+}

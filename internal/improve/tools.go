@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
-	"localharness/internal/config"
 	"localharness/internal/llm"
 	"localharness/internal/workspace"
 )
@@ -25,7 +23,6 @@ func improveSpecs(w *workspace.Workspace) []llm.ToolSpec {
 		t.Function.Parameters["required"] = append([]string{}, keys...)
 		specs = append(specs, t)
 	}
-	add("search_code", "Cerca testo letterale nei sorgenti.", "query")
 	add("edit_file", "Sostituisci una sola occorrenza esatta in .go o .md.", "path", "old", "new")
 	add("write_file", "Crea un nuovo file .go o .md.", "path", "content")
 	add("git_diff", "Mostra le modifiche della proposta.")
@@ -35,36 +32,13 @@ func improveSpecs(w *workspace.Workspace) []llm.ToolSpec {
 }
 
 func (p *proposal) execute(ctx context.Context, w *workspace.Workspace, call llm.FunctionCall) (string, error) {
-	var a struct{ Path, Old, New, Content, Query string }
+	var a struct{ Path, Old, New, Content string }
 	if err := json.Unmarshal([]byte(call.Arguments), &a); err != nil {
 		return "", err
 	}
 	switch call.Name {
-	case "read_file", "list_directory":
+	case "read_file", "list_directory", "search_code", "find_files":
 		return w.Execute(call), nil
-	case "search_code":
-		if a.Query == "" {
-			return "", fmt.Errorf("query vuota")
-		}
-		var b strings.Builder
-		files, err := snapshot(w.Root)
-		if err != nil {
-			return "", err
-		}
-		for _, name := range names(files) {
-			for i, line := range strings.Split(files[name], "\n") {
-				if strings.Contains(line, a.Query) {
-					fmt.Fprintf(&b, "%s:%d: %s\n", name, i+1, line)
-				}
-				if b.Len() > config.ImproveSettings().SearchBytes {
-					return b.String(), nil
-				}
-			}
-		}
-		if b.Len() == 0 {
-			return "Nessun risultato", nil
-		}
-		return b.String(), nil
 	case "edit_file":
 		return "Modifica effettuata", p.change(a.Path, a.Old, a.New, false)
 	case "write_file":

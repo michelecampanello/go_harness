@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"localharness/internal/config"
+	"localharness/internal/workspace"
 )
 
 var sourceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.(go|md)$`)
@@ -188,14 +189,16 @@ func (p *proposal) apply(root *os.Root) (err error) {
 	if !maps.Equal(current, p.base) {
 		return fmt.Errorf("progetto cambiato durante la revisione, riprova")
 	}
+	w := workspace.Workspace{Root: root}
 	var applied, createdDirs []string
 	defer func() {
 		if err == nil {
 			return
 		}
 		for _, name := range applied {
+			written := p.changes[name]
 			if data, ok := p.base[name]; ok {
-				err = errors.Join(err, root.WriteFile(name, []byte(data), 0600))
+				err = errors.Join(err, w.Publish(name, data, &written, 0600))
 			} else {
 				err = errors.Join(err, root.Remove(name))
 			}
@@ -222,19 +225,14 @@ func (p *proposal) apply(root *os.Root) (err error) {
 				return fmt.Errorf("directory non valida: %s", dir)
 			}
 		}
-		flags := os.O_WRONLY | os.O_TRUNC
-		if _, ok := p.base[name]; !ok {
-			flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+		var expected *string
+		if old, ok := p.base[name]; ok {
+			expected = &old
 		}
-		f, e := root.OpenFile(name, flags, 0644)
-		if e != nil {
+		if e := w.Publish(name, p.changes[name], expected, 0644); e != nil {
 			return e
 		}
 		applied = append(applied, name)
-		_, e = f.WriteString(p.changes[name])
-		if e = errors.Join(e, f.Close()); e != nil {
-			return e
-		}
 	}
 	return nil
 }

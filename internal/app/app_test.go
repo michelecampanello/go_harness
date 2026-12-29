@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -105,5 +106,82 @@ func TestWriteMode(t *testing.T) {
 	}
 	if a.command("/write yes") == nil || a.tools.Writable {
 		t.Fatal("argomento non valido")
+	}
+}
+
+func TestContextCommand(t *testing.T) {
+	a := App{tools: &workspace.Workspace{}, client: &llm.Client{}}
+	for _, window := range []int{4096, 0} {
+		a.client.Window = window
+		if err := a.command("/context"); err != nil {
+			t.Fatal(err)
+		}
+		if a.current.History != nil || a.client.Meter.Requests != 0 {
+			t.Fatal("anteprima con effetti sulla sessione")
+		}
+	}
+}
+
+func TestConfirmWrites(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	a := App{tools: &workspace.Workspace{Root: root}, input: bufio.NewScanner(strings.NewReader("no\napplica\nno\napplica\n"))}
+	if err := a.command("/write confirm"); err != nil {
+		t.Fatal(err)
+	}
+	create := llm.FunctionCall{Name: "write_file", Arguments: `{"path":"docs/a","content":"prima"}`}
+	edit := llm.FunctionCall{Name: "edit_file", Arguments: `{"path":"docs/a","old":"prima","new":"dopo"}`}
+	a.tools.Execute(create)
+	if _, err := root.Stat("docs"); !os.IsNotExist(err) {
+		t.Fatal("creazione senza conferma")
+	}
+	for i, call := range []llm.FunctionCall{create, edit, edit, edit} {
+		result := a.tools.Execute(call)
+		want := []string{"prima", "prima", "dopo", "dopo"}[i]
+		if b, err := root.ReadFile("docs/a"); err != nil || string(b) != want {
+			t.Fatal(result, string(b), err)
+		}
+	}
+	if err := a.command("/write off"); err != nil || a.tools.Confirm != nil || a.tools.Writable {
+		t.Fatal(err)
+	}
+}
+
+func TestCompactSession(t *testing.T) {
+	db, err := session.Open(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":"sintesi"}}]}`)
+	}))
+	defer server.Close()
+	a := App{db: db, client: llm.NewClient("test"), tools: &workspace.Workspace{}}
+	a.client.Endpoint = server.URL
+	a.client.Window = 4096
+	original := []llm.Message{{Role: "system"}, {Role: "user", Content: "prima"}, {Role: "assistant", Content: "risposta"}, {Role: "user", Content: "seconda"}, {Role: "assistant", Content: "fine"}}
+	if err := a.commit(session.Session{History: original}); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"/compact", "/new", "/resume 1"} {
+		if err := a.command(cmd); err != nil {
+			t.Fatal(cmd, err)
+		}
+	}
+	if got := a.chat().ContextHistory(); len(got) != 3 || got[2].Content != "sintesi" || len(a.current.History) != 5 || a.current.Stats.Requests != 1 {
+		t.Fatal(got, a.current)
+	}
+	if err := a.command("/compact off"); err != nil || len(a.chat().ContextHistory()) != 5 {
+		t.Fatal(err)
+	}
+	if err := a.command("/compact"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.command("/undo"); err != nil || a.current.Summary != "" || len(a.current.History) != 3 {
+		t.Fatal(err, a.current)
 	}
 }

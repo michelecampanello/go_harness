@@ -192,3 +192,35 @@ func TestApplyRejectsDirectoryAliasAndRollsBack(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyReplacesFileAndKeepsPermissions(t *testing.T) {
+	root := testWorkspace(t).Root
+	if err := root.WriteFile("go.mod", []byte("module example\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile("original.md", []byte("prima"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Link("original.md", "other.md"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := newProposal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(p.dir)
+	if err := p.change("original.md", "prima", "dopo", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.apply(root); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"original.md": "dopo", "other.md": "prima"} {
+		if data, err := root.ReadFile(name); err != nil || string(data) != want {
+			t.Fatal(name, string(data), err)
+		}
+		if info, err := root.Stat(name); err != nil || info.Mode().Perm() != 0700 {
+			t.Fatal(name, info, err)
+		}
+	}
+}

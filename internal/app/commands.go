@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"localharness/internal/improve"
+	"localharness/internal/llm"
 	"localharness/internal/session"
 	"localharness/internal/ui"
 )
@@ -13,7 +14,7 @@ import (
 const writeWarning = "  Scrittura diretta attiva · modifiche immediate senza conferma · /write off per disattivarla"
 
 const help = `
-  /write [on|off]  Mostra o cambia la scrittura diretta per questa esecuzione
+  /write [on|off|confirm]  Mostra o cambia la scrittura diretta per questa esecuzione
   /improve [scopo] Proponi modifiche isolate e verificate al progetto Go
   /new [titolo]    Apri una chat, salvata al primo scambio
   /sessions        Elenca le chat del progetto (* indica quella attiva)
@@ -24,6 +25,8 @@ const help = `
   /clear, /reset   Riparti da zero conservando la chat salvata
   /history         Mostra i messaggi
   /think           Attiva o disattiva il thinking
+  /compact [off]   Sintetizza la cronologia o ripristina il contesto originale
+  /context         Stima il contesto della prossima richiesta
   /model, /stats   Mostra modello o statistiche
   /exit            Esci
   //testo          Invia testo senza interpretare i comandi`
@@ -35,15 +38,22 @@ func (a *App) command(line string) error {
 	switch cmd {
 	case "/write":
 		switch arg {
-		case "on":
+		case "on", "auto":
+			a.tools.Confirm = nil
 			a.tools.Writable = true
-		case "off":
+		case "confirm":
+			a.tools.Writable = true
+			a.tools.Confirm = a.confirmWrite
+		case "off", "read":
+			a.tools.Confirm = nil
 			a.tools.Writable = false
 		case "":
 		default:
-			return fmt.Errorf("uso: /write [on|off]")
+			return fmt.Errorf("uso: /write [on|off|confirm]")
 		}
-		if a.tools.Writable {
+		if a.tools.Confirm != nil {
+			fmt.Println("  Scrittura con conferma per ogni file")
+		} else if a.tools.Writable {
 			fmt.Println(writeWarning)
 		} else {
 			fmt.Println("  Chat in sola lettura")
@@ -111,6 +121,10 @@ func (a *App) command(line string) error {
 		for i := len(s.History) - 1; i >= 0; i-- {
 			if s.History[i].Role == "user" {
 				s.History = s.History[:i]
+				if i < s.Summarized {
+					s.Summary = ""
+					s.Summarized = 0
+				}
 				if err := a.commit(s); err != nil {
 					return err
 				}
@@ -121,6 +135,25 @@ func (a *App) command(line string) error {
 		return fmt.Errorf("nessuno scambio da rimuovere")
 	case "/model":
 		fmt.Println(a.client.Model)
+	case "/compact":
+		return a.compact(arg)
+	case "/context":
+		window := a.client.Window
+		history := a.chat().ContextHistory()
+		used, turns, output, err := llm.PreviewContext(history, a.tools.Specs(), window)
+		if err != nil {
+			return err
+		}
+		if s.Summary != "" {
+			fmt.Printf("  Sintesi attiva · %d messaggi originali sintetizzati\n", s.Summarized-1)
+		}
+		fmt.Printf("  Stima prima della domanda · %d turni precedenti · %d token inclusi strumenti e margine\n", turns, used)
+		if window == 0 {
+			fmt.Println("  Budget disattivato")
+		} else {
+			fmt.Printf("  Finestra %d · residui per domanda e risposta %d\n", window, window-used)
+		}
+		fmt.Printf("  Limite risposta stimato a domanda vuota · %d token\n", output)
 	case "/stats":
 		ui.ShowStats(s.Stats)
 	case "/history":

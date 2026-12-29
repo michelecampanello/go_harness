@@ -1,13 +1,13 @@
 {
-  "model": "ai/qwen3.5:9B-UD-Q4_K_XL",
+  "model": "hf.co/Qwen/Qwen3-0.6B",
   "workspace": ".",
   "stream": true,
-  "write": true,
+  "write": false,
   "context_turns": 0,
   "context_tokens": -1,
   "max_steps": 32,
   "runner": {
-    "endpoint": "http://127.0.0.1:12434/engines/llama.cpp/v1/chat/completions",
+    "endpoint": "http://127.0.0.1:12434/engines/v1/chat/completions",
     "timeout_seconds": 300,
     "response_bytes": 8388608,
     "qwen_model": "ai/qwen3.5:9B-UD-Q4_K_XL",

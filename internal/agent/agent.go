@@ -23,6 +23,8 @@ type Tools interface {
 }
 
 type Agent struct {
+	Summary      string
+	Summarized   int
 	Client       Completer
 	MaxSteps     int
 	ContextTurns int
@@ -31,28 +33,17 @@ type Agent struct {
 	Log          io.Writer
 }
 
-func (a *Agent) Reset() { a.History = []llm.Message{{Role: "system", Content: systemPrompt}} }
+func (a *Agent) Reset() {
+	a.Summary = ""
+	a.Summarized = 0
+	a.History = []llm.Message{{Role: "system", Content: systemPrompt}}
+}
 
 func (a *Agent) Ask(ctx context.Context, prompt string) (string, error) {
 	if len(a.History) == 0 {
 		a.Reset()
 	}
-	// Keep complete turns together, including all tool calls and their results.
-	start := 1
-	if a.ContextTurns > 0 {
-		turns := 0
-		for i := len(a.History) - 1; i > 0; i-- {
-			if a.History[i].Role == "user" {
-				turns++
-				if turns == a.ContextTurns {
-					start = i
-					break
-				}
-			}
-		}
-	}
-	// Use current tool instructions even when resuming older sessions.
-	history := append([]llm.Message{{Role: "system", Content: systemPrompt}}, a.History[start:]...)
+	history := a.ContextHistory()
 	firstNew := len(history)
 	history = append(history, llm.Message{Role: "user", Content: prompt})
 	var progress Progress
@@ -147,4 +138,30 @@ func CompleteStep(ctx context.Context, client Completer, request []llm.Message, 
 		request = append([]llm.Message(nil), request...)
 		request[0].Content += fmt.Sprintf("\nLa risposta precedente ha superato il limite di %d chiamate. Nessuna di quelle chiamate è stata eseguita. Richiedi un solo strumento alla volta e attendi il risultato.", limit)
 	}
+}
+
+// ContextHistory builds the same starting prompt for chat and /context.
+func (a *Agent) ContextHistory() []llm.Message {
+	saved, turnLimit := a.History, a.ContextTurns
+	// Keep complete turns together, including all tool calls and their results.
+	start := min(1, len(saved))
+	if turnLimit > 0 {
+		turns := 0
+		for i := len(saved) - 1; i > 0; i-- {
+			if saved[i].Role == "user" {
+				turns++
+				if turns == turnLimit {
+					start = i
+					break
+				}
+			}
+		}
+	}
+	// Use current tool instructions even when resuming older sessions.
+	prompt := []llm.Message{{Role: "system", Content: systemPrompt}}
+	if a.Summary != "" && a.Summarized > 1 && a.Summarized <= len(saved) {
+		start = max(start, a.Summarized)
+		prompt = append(prompt, llm.Message{Role: "user", Content: "Riassumi la conversazione precedente."}, llm.Message{Role: "assistant", Content: a.Summary})
+	}
+	return append(prompt, saved[start:]...)
 }

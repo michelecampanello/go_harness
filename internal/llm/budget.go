@@ -133,3 +133,20 @@ func shortenResults(request []Message, tools []ToolSpec, window int) ([]Message,
 		}
 	}
 }
+
+// PreviewContext estimates the next request with an empty user message.
+func PreviewContext(history []Message, tools []ToolSpec, window int) (used, turns, output int, err error) {
+	request := append(history[:len(history):len(history)], Message{Role: "user"})
+	prompt, output, err := fitPrompt(request, tools, window)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	used = estimate(tools) + config.RunnerSettings().PromptMargin
+	for _, m := range prompt {
+		used += estimate(m) + 6
+		if m.Role == "user" {
+			turns++
+		}
+	}
+	return used, turns - 1, output, nil
+}

@@ -60,3 +60,25 @@ func TestRejectInvalidFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestModelProfiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.json")
+	data := `{"model":"other","context_turns":5,"max_steps":9,"profiles":{"small":{"context_tokens":2048,"context_turns":0,"max_steps":3,"calls_per_step":1}}}`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := parse([]string{"-max-steps", "0", "-config", path, "-model", "docker.io/small"}, io.Discard)
+	if err != nil || c.ContextTokens != 2048 || c.ContextTurns != 0 || c.MaxSteps != 0 || c.Tools.CallsPerStep != 1 {
+		t.Fatal(c, err)
+	}
+	c, err = parse([]string{"-config", path}, io.Discard)
+	if err != nil || c.MaxSteps != 9 || c.ContextTurns != 5 || c.Tools != defaults.Tools {
+		t.Fatal(c, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"profiles":{"bad":{"calls_per_step":0}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parse([]string{"-config", path}, io.Discard); err == nil {
+		t.Fatal("profilo non valido accettato")
+	}
+}
